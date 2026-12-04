@@ -1,7 +1,7 @@
 //! One collector, with application-owned node discovery, transport and leases.
 //!
-//! The adapter must enforce `Batch::deadline` on anonymous work, then finish
-//! resource cleanup before returning. The collector deliberately does not drop
+//! The adapter must enforce `Batch::deadline` on all work, including cleanup.
+//! `Batch::probe_deadline` reserves cleanup time. The collector does not drop
 //! an adapter future on timeout: doing so could abandon a remote lease. A caller
 //! cancelling the collector must use its application's durable cleanup journal.
 use std::{future::Future, time::Duration};
@@ -14,7 +14,7 @@ pub struct Options {
     /// Includes the first batch. Each candidate is scheduled at most once.
     pub max_batches: usize,
     pub batch_timeout: Duration,
-    /// Optional absolute deadline for all anonymous work in this call.
+    /// Optional absolute deadline for all work in this call, including cleanup.
     pub deadline: Option<Instant>,
 }
 impl Default for Options {
@@ -28,6 +28,16 @@ impl Default for Options {
 pub struct Batch {
     pub number: usize,
     pub deadline: Instant,
+}
+
+impl Batch {
+    /// Reserve up to the final second (10% of the remaining batch) for cleanup.
+    /// Unresolved cleanup belongs to the application's durable reconciler,
+    /// never an additional per-batch network budget.
+    pub fn probe_deadline(self) -> Instant {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        self.deadline - (remaining / 10).min(Duration::from_secs(1))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -142,12 +152,14 @@ mod tests {
         assert_eq!(report.observations.len(), 2);
     }
     #[tokio::test(start_paused = true)]
-    async fn deadline_does_not_cancel_cleanup_and_prevents_next_batch() {
+    async fn deadline_reserves_cleanup_and_prevents_next_batch() {
         let options = Options { batch_size: 1, deadline: Some(Instant::now()+Duration::from_secs(10)), ..Options::default() };
         let report = collect(&[0,1], &["https://example.org".into()], options, |nodes,_,context| async move {
+            let probe_deadline=context.probe_deadline();
+            assert!(probe_deadline<context.deadline);
+            tokio::time::sleep_until(probe_deadline).await;
+            // The cleanup finishes within the same absolute batch deadline.
             tokio::time::sleep_until(context.deadline).await;
-            // A separate cleanup tail must run even after the probe deadline.
-            tokio::time::sleep(Duration::from_secs(2)).await;
             Ok::<_, String>(vec![row(nodes[0],false)])
         }).await.unwrap();
         assert!(report.deadline_reached);

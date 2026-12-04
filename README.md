@@ -14,8 +14,9 @@ Exhaustion returns a partial pool with all failure evidence.
 
 The application supplies one batch adapter. It must check every supplied URL,
 confirm the node's route, measure anonymous latency, and confirm temporary lease
-cleanup before marking a node usable. The batch deadline bounds anonymous work;
-cleanup uses the application's separate bounded cleanup budget and journal.
+cleanup before marking a node usable. The batch deadline bounds all network work, including cleanup. Adapters use
+`Batch::probe_deadline()` to reserve cleanup time inside that same budget.
+Unconfirmed cleanup stays in the application journal for its existing reconciler.
 The collector never cancels a lease-owning adapter on timeout. On caller
 cancellation or process exit the application's durable reconciler remains
 responsible for cleanup. `Observation::stop` lets the application stop on site
