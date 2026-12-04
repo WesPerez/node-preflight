@@ -19,7 +19,7 @@ pub struct Options {
 }
 impl Default for Options {
     fn default() -> Self {
-        Self { batch_size: 32, pool_size: 10, max_batches: 10,
+        Self { batch_size: 64, pool_size: 10, max_batches: 10,
             batch_timeout: Duration::from_secs(10), deadline: None }
     }
 }
@@ -134,8 +134,8 @@ mod tests {
             Ok::<_, String>(batch.into_iter().enumerate().map(|(i,n)| row(n, i<count)).collect())
         }).await.unwrap();
         assert_eq!(report.batches, 3);
-        assert_eq!(report.observations.len(), 96);
-        assert_eq!(report.pool, vec![66,65,64,36,35,34,33,32,1,0]);
+        assert_eq!(report.observations.len(), 192);
+        assert_eq!(report.pool, vec![130,129,128,68,67,66,65,64,1,0]);
     }
     #[tokio::test]
     async fn partial_pool_retry_budget_and_stop_preserve_evidence() {

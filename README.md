@@ -4,11 +4,11 @@ One async Rust method, `node_preflight::collect`, for building a latency-ranked
 pool of usable nodes. Applications pass the complete candidate list and target
 URL list; the package has no Resin, account, credential or HTTP dependency.
 
-Defaults: 32 nodes per batch, a pool of 10, at most 10 batches including the
+Defaults: 64 nodes per batch, a pool of 10, at most 10 batches including the
 first, and 10 seconds of anonymous work per batch. All are configurable through
 `Options`. Internal retries mean **new batches of distinct input candidates**,
 not ten repeated requests to a failed node. With 2, 5 and 3 successes across
-three batches, the method stops after 96 probes and returns 10 successes sorted
+three batches, the method stops after 192 probes and returns 10 successes sorted
 by measured latency. Finish the current batch before selecting the fastest 10.
 Exhaustion returns a partial pool with all failure evidence.
 
