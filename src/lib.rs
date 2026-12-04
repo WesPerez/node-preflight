@@ -14,13 +14,16 @@ pub struct Options {
     /// Includes the first batch. Each candidate is scheduled at most once.
     pub max_batches: usize,
     pub batch_timeout: Duration,
+    /// Ordered exclusive group ends. A batch never crosses one of these
+    /// boundaries, so a later source cannot start before the prior one ends.
+    pub batch_boundaries: Vec<usize>,
     /// Optional absolute deadline for all work in this call, including cleanup.
     pub deadline: Option<Instant>,
 }
 impl Default for Options {
     fn default() -> Self {
         Self { batch_size: 64, pool_size: 10, max_batches: 10,
-            batch_timeout: Duration::from_secs(10), deadline: None }
+            batch_timeout: Duration::from_secs(10), batch_boundaries: Vec::new(), deadline: None }
     }
 }
 
@@ -90,19 +93,26 @@ where F: FnMut(Vec<N>, Vec<String>, Batch) -> Fut,
       Fut: Future<Output = Result<Vec<Observation<T>>, E>>,
 {
     if options.batch_size == 0 || options.pool_size == 0 || options.max_batches == 0
-        || options.batch_timeout.is_zero() || urls.is_empty() || urls.iter().any(|s| s.trim().is_empty()) {
+        || options.batch_timeout.is_zero() || urls.is_empty() || urls.iter().any(|s| s.trim().is_empty())
+        || options.batch_boundaries.iter().any(|end|*end==0||*end>nodes.len())
+        || options.batch_boundaries.windows(2).any(|pair|pair[0]>=pair[1]) {
         return Err(Error::InvalidOptions);
     }
     let mut report = Report { pool: Vec::new(), observations: Vec::new(), batches: 0,
         stopped: false, deadline_reached: false };
     let mut usable = 0;
-    for nodes in nodes.chunks(options.batch_size).take(options.max_batches) {
+    let mut offset=0;
+    while offset<nodes.len()&&report.batches<options.max_batches {
+        let group_end=options.batch_boundaries.iter().copied().find(|end|*end>offset).unwrap_or(nodes.len());
+        let end=offset.saturating_add(options.batch_size).min(group_end);
+        let batch_nodes=&nodes[offset..end];
         let now = Instant::now();
         if options.deadline.is_some_and(|d| now >= d) { report.deadline_reached = true; break; }
         let deadline = options.deadline.map_or(now + options.batch_timeout, |d| d.min(now + options.batch_timeout));
         let batch = Batch { number: report.batches + 1, deadline };
-        let rows = probe(nodes.to_vec(), urls.to_vec(), batch).await.map_err(Error::Adapter)?;
-        if rows.len() != nodes.len() { return Err(Error::IncompleteBatch); }
+        let rows = probe(batch_nodes.to_vec(), urls.to_vec(), batch).await.map_err(Error::Adapter)?;
+        if rows.len() != batch_nodes.len() { return Err(Error::IncompleteBatch); }
+        offset=end;
         report.batches += 1;
         usable += rows.iter().filter(|r| r.usable).count();
         report.stopped |= rows.iter().any(|r| r.stop);
@@ -150,6 +160,15 @@ mod tests {
         }).await.unwrap();
         assert!(report.stopped && report.pool.is_empty());
         assert_eq!(report.observations.len(), 2);
+    }
+    #[tokio::test]
+    async fn priority_source_partial_batch_finishes_before_fallback_starts() {
+        let options=Options {batch_boundaries:vec![65],pool_size:2,..Options::default()};
+        let report=collect(&(0..200).collect::<Vec<_>>(),&["https://example.org".into()],options,|nodes,_,context|async move {
+            assert_eq!(nodes.len(),if context.number==1 {64}else{1});
+            Ok::<_,String>(nodes.into_iter().map(|n|row(n,n==0||n==64)).collect())
+        }).await.unwrap();
+        assert_eq!((report.batches,report.observations.len(),report.pool),(2,65,vec![64,0]));
     }
     #[tokio::test(start_paused = true)]
     async fn deadline_reserves_cleanup_and_prevents_next_batch() {

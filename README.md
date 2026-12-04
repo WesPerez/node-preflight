@@ -11,6 +11,9 @@ not ten repeated requests to a failed node. With 2, 5 and 3 successes across
 three batches, the method stops after 192 probes and returns 10 successes sorted
 by measured latency. Finish the current batch before selecting the fastest 10.
 Exhaustion returns a partial pool with all failure evidence.
+Applications can pass ordered `batch_boundaries` so each source's final partial
+batch finishes before any candidate from the next source starts. These share
+the same total batch/deadline budget; passing nodes are still sorted by latency.
 
 The application supplies one batch adapter. It must check every supplied URL,
 confirm the node's route, measure anonymous latency, and confirm temporary lease
